@@ -170,6 +170,20 @@ checksum_values() { # <pkgbuild>
     ' pkg_checksums "$1" | sort
 }
 
+# True when the STAGED PKGBUILD diff against HEAD contains only comment or
+# blank lines (e.g. a maintainer/contributor metadata refresh): such an edit
+# changes no build input and needs no pkgver/pkgrel bump.
+comment_only_diff() { # <path>
+    diff_out=$(git diff -U0 --cached HEAD -- "$1" 2>/dev/null) || return 1
+    [ -n "$diff_out" ] || return 0
+    remaining=$(printf '%s\n' "$diff_out" |
+        sed -n '/^@@/,$p' |
+        sed -n 's/^[+-]//p' |
+        grep -v '^[[:space:]]*$' |
+        grep -v '^[[:space:]]*#')
+    [ -z "$remaining" ]
+}
+
 # Analyse one PKGBUILD and print one record per line (TAB-separated):
 #   SKIP       <algo> <index> <source>  non-VCS source with a SKIP checksum
 #   FETCH      <name> <url>            makepkg -g would download/clone this
@@ -291,20 +305,39 @@ for d in $PKG_DIRS; do
     fi
 
     # --- 4. VERSION-BUMP DISCIPLINE ----------------------------------------
-    # A build-relevant change must move pkgver or pkgrel. New package dirs
-    # (no HEAD PKGBUILD) are exempt. Checksum-only PKGBUILD edits count as a
-    # change too: bump pkgrel, or let updpkgsums fold it into a bumped commit.
+    # Only a BUILD-RELEVANT change must move pkgver or pkgrel. New package
+    # dirs (no HEAD PKGBUILD) are exempt. A PKGBUILD edit touching only
+    # comments/blank lines (maintainer metadata, comment typos) is not
+    # build-relevant. Checksum-only PKGBUILD edits still count: bump pkgrel,
+    # or let updpkgsums fold them into a bumped commit.
     if [ ! -s "$TMP/parent" ]; then
         note "$d: new package - version bump not required."
     else
-        cur_ver=$(pkg_field "$TMP/current" pkgver)
-        cur_rel=$(pkg_field "$TMP/current" pkgrel)
-        old_ver=$(pkg_field "$TMP/parent" pkgver)
-        old_rel=$(pkg_field "$TMP/parent" pkgrel)
-        if [ "$cur_ver" = "$old_ver" ] && [ "$cur_rel" = "$old_rel" ]; then
-            err "REFUSED: $d changed but pkgver/pkgrel did not ($old_ver-$old_rel)."
-            err "         Bump pkgver for payload changes or pkgrel for packaging changes."
-            FAIL=1
+        BUILD_RELEVANT=0
+        while IFS= read -r f; do
+            fd=$(package_dir_of "$f") || fd=""
+            [ "$fd" = "$d" ] || continue
+            case "$(basename -- "$f")" in
+                *.md|REUSE.toml|LICENSE|.SRCINFO|.gitignore) ;;
+                PKGBUILD)
+                    if ! comment_only_diff "$f"; then BUILD_RELEVANT=1; fi
+                    ;;
+                *) BUILD_RELEVANT=1 ;;
+            esac
+        done < "$TMP/staged"
+
+        if [ "$BUILD_RELEVANT" -eq 0 ]; then
+            note "$d: comment-only PKGBUILD change - no version bump required."
+        else
+            cur_ver=$(pkg_field "$TMP/current" pkgver)
+            cur_rel=$(pkg_field "$TMP/current" pkgrel)
+            old_ver=$(pkg_field "$TMP/parent" pkgver)
+            old_rel=$(pkg_field "$TMP/parent" pkgrel)
+            if [ "$cur_ver" = "$old_ver" ] && [ "$cur_rel" = "$old_rel" ]; then
+                err "REFUSED: $d changed but pkgver/pkgrel did not ($old_ver-$old_rel)."
+                err "         Bump pkgver for payload changes or pkgrel for packaging changes."
+                FAIL=1
+            fi
         fi
     fi
 
