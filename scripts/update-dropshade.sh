@@ -117,6 +117,8 @@ fi
 
 minisign -Vq -p dropshade-bin/minisign.pub -m "$sums_file" -x "$sig_file" || {
     echo "ERROR: minisign signature verification failed for SHA256SUMS (key id D52A521E8C1A8DB0)" >&2
+    echo "       If upstream rotated its release key, refresh dropshade-bin/minisign.pub from" >&2
+    echo "       https://github.com/samuelba/dropshade/blob/main/packaging/minisign.pub and bump pkgrel." >&2
     exit 1
 }
 
