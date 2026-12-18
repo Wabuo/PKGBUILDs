@@ -11,7 +11,6 @@ PR's welcome ☺.
 | [betterleaks](betterleaks/) | <https://aur.archlinux.org/packages/betterleaks> |
 | [dropshade](dropshade/) | <https://aur.archlinux.org/packages/dropshade> |
 | [dropshade-bin](dropshade-bin/) | <https://aur.archlinux.org/packages/dropshade-bin> |
-| [dropshade-git](dropshade-git/) | <https://aur.archlinux.org/packages/dropshade-git> |
 | [recoil-engine](recoil-engine/) | <https://aur.archlinux.org/packages/recoil-engine> |
 | [recoil-engine-rc](recoil-engine-rc/) | <https://aur.archlinux.org/packages/recoil-engine-rc> |
 

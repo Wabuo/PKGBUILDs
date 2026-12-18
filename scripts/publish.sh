@@ -12,7 +12,7 @@
 
 set -u
 
-aur_pkgs="bar-lobby-git betterleaks dropshade dropshade-bin dropshade-git recoil-engine recoil-engine-rc"
+aur_pkgs="bar-lobby-git betterleaks dropshade dropshade-bin recoil-engine recoil-engine-rc"
 status=0
 
 if [ "$#" -gt 0 ]; then
