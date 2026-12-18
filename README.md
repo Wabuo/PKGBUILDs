@@ -9,6 +9,9 @@ PR's welcome ☺.
 | --- | --- |
 | [bar-lobby-git](bar-lobby-git/) | <https://aur.archlinux.org/packages/bar-lobby-git> |
 | [betterleaks](betterleaks/) | <https://aur.archlinux.org/packages/betterleaks> |
+| [dropshade](dropshade/) | <https://aur.archlinux.org/packages/dropshade> |
+| [dropshade-bin](dropshade-bin/) | <https://aur.archlinux.org/packages/dropshade-bin> |
+| [dropshade-git](dropshade-git/) | <https://aur.archlinux.org/packages/dropshade-git> |
 | [recoil-engine](recoil-engine/) | <https://aur.archlinux.org/packages/recoil-engine> |
 | [recoil-engine-rc](recoil-engine-rc/) | <https://aur.archlinux.org/packages/recoil-engine-rc> |
 
@@ -34,18 +37,23 @@ This repository is the source of truth; the AUR repos are published from it.
 
 - **Releasing changes:** edit / commit here, `git push` to GitHub, then run:
 
-      ./publish.sh
+      ./scripts/publish.sh
 
   Unchanged packages are skipped automatically.
+- **Updating dropshade:** `./scripts/update-dropshade.sh` bumps `pkgver` from the
+  upstream release, refreshes the checksums, verifies the release's minisign
+  signature (needs `minisign`) and regenerates `.SRCINFO`. Review the diff, then
+  commit.
 - **Pull requests:** very welcome! Once merged into `main`, publishing works
   exactly as above.
 - All commits in this repository are SSH-signed.
 
 ##### Git hooks
 
-This repository ships its git hooks — they keep `.SRCINFO` files in sync with
-the PKGBUILDs and block commits/pushes that would carry stale metadata.
-After cloning, enable them once:
+This repository ships its git hooks. They keep `.SRCINFO` files in sync with
+the PKGBUILDs, require a `pkgver`/`pkgrel` bump for build-relevant changes and
+real checksums for non-VCS sources, run `namcap`, and scan commits and pushes
+for leaked secrets. After cloning, enable them once:
 
     git config core.hooksPath .githooks
 
