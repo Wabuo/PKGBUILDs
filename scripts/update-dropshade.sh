@@ -137,8 +137,7 @@ sums_dir=$(dirname "$sums_file")
     exit 1
 }
 
-# Refresh dropshade source package checksum.
-( cd dropshade && updpkgsums )
+# dropshade uses a VCS source (SKIP), so there is no checksum to refresh.
 
 # Regenerate .SRCINFO files.
 ( cd dropshade-bin && makepkg --printsrcinfo > .SRCINFO )
