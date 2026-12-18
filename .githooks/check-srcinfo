@@ -2,9 +2,23 @@
 # Check that .SRCINFO files are up to date with their PKGBUILDs.
 # Reads changed file paths (one per line) on stdin.
 # Exits non-zero if any package's .SRCINFO is missing or stale.
+#
+# -git packages: pkgver is environment-dependent there (pkgver() needs a
+# checkout of the upstream repo), so for a dir whose pkgname ends in -git the
+# pkgver line is NOT compared - every other field still is. A -git .SRCINFO's
+# pkgver only changes after a build; blocking a commit on a value that only a
+# build can know would make committing impossible. Regenerate normally with
+# `makepkg --printsrcinfo > .SRCINFO` after a build.
 
 status=0
 seen=" "
+errfile=$(mktemp) || exit 1
+trap 'rm -f "$errfile"' EXIT INT TERM
+
+# Drop the top-level pkgver field (tab-indented in .SRCINFO).
+strip_pkgver() {
+    grep -v '^[[:space:]]*pkgver = ' || true
+}
 
 while IFS= read -r f; do
     dir=$(dirname "$f")
@@ -20,8 +34,21 @@ while IFS= read -r f; do
         continue
     fi
 
-    expected=$(cd "$dir" && makepkg --printsrcinfo 2>/dev/null)
-    if [ "$expected" != "$(cat "$dir/.SRCINFO")" ]; then
+    if ! expected=$(cd "$dir" && makepkg --printsrcinfo 2>"$errfile"); then
+        echo "ERROR: makepkg --printsrcinfo failed in $dir (the PKGBUILD is broken):" >&2
+        sed 's/^/       /' "$errfile" >&2
+        status=1
+        continue
+    fi
+    actual=$(cat "$dir/.SRCINFO")
+
+    # -git package dir: ignore pkgver (see header).
+    if printf '%s\n' "$expected" | grep -q '^pkgname = .*-git$'; then
+        expected=$(printf '%s\n' "$expected" | strip_pkgver)
+        actual=$(printf '%s\n' "$actual" | strip_pkgver)
+    fi
+
+    if [ "$expected" != "$actual" ]; then
         echo "ERROR: $dir/.SRCINFO is out of date with $dir/PKGBUILD." >&2
         echo "       Fix with: (cd '$dir' && makepkg --printsrcinfo > .SRCINFO) && git add '$dir/.SRCINFO'" >&2
         status=1

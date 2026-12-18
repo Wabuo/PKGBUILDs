@@ -1,19 +1,74 @@
 #!/bin/sh
-# Block pushes where any changed package has a stale or missing .SRCINFO.
+# .githooks/pre-push - push-time gates for the Packaging monorepo.
+#
+#   1. Leak gate over FULL history (betterleaks, repo config).
+#   2. Per-ref .SRCINFO freshness: every package touched by the pushed refs
+#      must have an up-to-date .SRCINFO (existing behavior).
+#
+# A clearly marked extension point for an optional cached-source verify sits
+# between the two. Contract: .githooks/CONTEXT.md.
 
-zero=0000000000000000000000000000000000000000
+set -u
+
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || exit 1
+HOOKDIR=$(unset CDPATH; cd -- "$(dirname -- "$0")" && pwd)
+cd "$ROOT" || exit 1
+
 status=0
 
+TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$TMP"' EXIT INT TERM
+# Read the ref list up front: a leak scanner must never be able to eat the
+# stdin the ref loop depends on.
+cat > "$TMP/refs"
+
+# --- 1. FULL-HISTORY LEAK GATE --------------------------------------------
+# Full history, not just the pushed range: cheap on this repo and immune to
+# rewritten-history surprises.
+if command -v betterleaks >/dev/null 2>&1; then
+    if [ -f "$ROOT/.betterleaks.toml" ]; then
+        betterleaks git -c "$ROOT/.betterleaks.toml" --no-banner || {
+            echo "pre-push: betterleaks found secrets in history - see the findings above." >&2
+            status=1
+        }
+    else
+        echo "pre-push: REFUSED: .betterleaks.toml is missing - refusing to scan with default rules only." >&2
+        status=1
+    fi
+else
+    echo "pre-push: WARNING: betterleaks not installed - full-history leak gate skipped." >&2
+fi
+
+# --- 2. EXTENSION POINT: optional cached-source verify -------------------
+# Owned by another agent (dropshade source/signature verification). If such a
+# check is added, run it HERE - after the leak gate, before the .SRCINFO loop -
+# and OR its result into $status. Keep it offline: verify cached files, never
+# download. See scripts/update-dropshade.sh for the fetching side.
+
+# --- 3. PER-REF .SRCINFO CHECK (existing behavior) -----------------------
+zero=0000000000000000000000000000000000000000
+
+# shellcheck disable=SC2034 # ref names are part of git's pre-push stdin protocol
 while read -r local_ref local_sha remote_ref remote_sha; do
     # branch deletion, nothing to check
     [ "$local_sha" = "$zero" ] && continue
 
     if [ "$remote_sha" = "$zero" ]; then
         # new remote branch: check everything tracked
-        git ls-files | "$(dirname "$0")/check-srcinfo" || status=1
+        if git ls-files > "$TMP/changed"; then
+            "$HOOKDIR/check-srcinfo" < "$TMP/changed" || status=1
+        else
+            echo "pre-push: git ls-files failed." >&2
+            status=1
+        fi
     else
-        git diff --name-only "$remote_sha" "$local_sha" | "$(dirname "$0")/check-srcinfo" || status=1
+        if git diff --name-only "$remote_sha" "$local_sha" > "$TMP/changed"; then
+            "$HOOKDIR/check-srcinfo" < "$TMP/changed" || status=1
+        else
+            echo "pre-push: git diff $remote_sha..$local_sha failed (missing object?)." >&2
+            status=1
+        fi
     fi
-done
+done < "$TMP/refs"
 
 exit $status

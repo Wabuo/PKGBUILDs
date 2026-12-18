@@ -1,0 +1,16 @@
+# betterleaks config for the Packaging monorepo.
+#
+# CRITICAL: passing this file via `-c` REPLACES betterleaks' bundled default
+# config wholesale. `[extend] useDefault = true` merges the 466 default rules
+# back in; without it this file would resolve to 0 rules and every scan would
+# pass vacuously. `.githooks/pre-commit` refuses to scan on a 0-rule config.
+#
+# Allowlist policy: only intentional non-secrets, each with a stated reason -
+# never a `--disable-rule`. Triage on 2026-12-18 (full-history scan plus the
+# tracked working tree) found ZERO findings, so there is nothing to allowlist.
+# betterleaks 1.10.0 rejects an empty `[allowlist]` table ("must contain at
+# least one check"), so the section is omitted until a real non-secret finding
+# needs documenting.
+
+[extend]
+  useDefault = true
