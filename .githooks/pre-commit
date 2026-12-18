@@ -6,9 +6,10 @@
 #   2. context   every changed package dir needs a CONTEXT.md (no-op without AGENTS.md)
 #   3. srcinfo   .SRCINFO must already match the PKGBUILD (check-srcinfo) - a stale
 #                or missing manifest is REFUSED here, before any checksum repair
-#   4. version   a PKGBUILD/payload change must move pkgver or pkgrel
-#   5. checksums no SKIP for non-VCS sources; updpkgsums re-stages real sum changes
-#   6. namcap    errors (E:) fail, warnings (W:) print
+#   4. license   each changed package must pass `pkgctl license check` standalone
+#   5. version   a PKGBUILD/payload change must move pkgver or pkgrel
+#   6. checksums no SKIP for non-VCS sources; updpkgsums re-stages real sum changes
+#   7. namcap    errors (E:) fail, warnings (W:) print
 #
 # Design notes, invariants and traps: .githooks/CONTEXT.md.
 
@@ -152,6 +153,19 @@ pkg_field() { # <pkgbuild> <var>
     FIELD=$2 bash -c '. "$1" >/dev/null 2>&1; eval "printf %s \"\${$FIELD:-}\""' pkg_field "$1"
 }
 
+# Non-build files: exempt from the version-bump requirement. Shared by the
+# relevance check and the payload scan so they cannot drift. LICENSES/* is
+# licensing metadata (license texts and symlinks), not a shipped payload.
+is_exempt_file() { # <path> <pkgdir>
+    case "$(basename -- "$1")" in
+        *.md|REUSE.toml|LICENSE|.SRCINFO|.gitignore) return 0 ;;
+    esac
+    case "${1#"$2"/}" in
+        LICENSES/*) return 0 ;;
+    esac
+    return 1
+}
+
 # Sorted "algo suffix index value" records for every checksum array. Used to
 # tell a real checksum change from updpkgsums' quoting normalization.
 checksum_values() { # <pkgbuild>
@@ -279,7 +293,99 @@ analyze_pkgbuild() { # <pkgbuild> <pkgdir> <srcdest>
 }
 
 # ==========================================================================
-# 4-6. PER-PACKAGE GATES
+# 4. LICENSE GATE - every package must be compliant STANDALONE
+# ==========================================================================
+# Each package dir is subtree-split into its own AUR repo, so it cannot rely
+# on root-level licensing files. The official check is devtools' wrapper
+# `pkgctl license check` (never call `reuse` directly): it wants PKGBUILD +
+# .SRCINFO, a LICENSE with Arch's 0BSD text, LICENSES/0BSD.txt -> LICENSE,
+# and a REUSE-clean tree.
+#
+# It runs on an isolated copy built from `git ls-files -co --exclude-standard`:
+# each dir's whitelist .gitignore keeps local agent docs and build residue out,
+# so the copy is exactly what the AUR repo would contain. Worktree content is
+# used, not the index.
+
+# Catch-all path values hide every per-package gap and are invisible once the
+# dir is split out. Reads `path = ...` entries only (scalar or array,
+# double- or single-quoted, possibly multi-line).
+reuse_catchall() { # <REUSE.toml>; prints the offending value, fails if none
+    awk '
+        function scan(text) {
+            while (match(text, /"[^"]*"/)) {
+                v = substr(text, RSTART + 1, RLENGTH - 2)
+                if (v == "**" || v == "**/*") { print v; found = 1; exit }
+                text = substr(text, RSTART + RLENGTH)
+            }
+        }
+        {
+            line = $0
+            sub(/#.*/, "", line)
+            gsub("\047", "\"", line)
+            if (inpath) {
+                scan(line)
+                if (line ~ /\]/) inpath = 0
+                next
+            }
+            if (line ~ /^[[:space:]]*path[[:space:]]*=/) {
+                sub(/^[^=]*=/, "", line)
+                scan(line)
+                if (line ~ /\[/ && line !~ /\]/) inpath = 1
+            }
+        }
+        END { exit(found ? 0 : 1) }
+    ' "$1"
+}
+
+check_reuse_catchall() { # <REUSE.toml>
+    if v=$(reuse_catchall "$1"); then
+        err "REFUSED: $1 has a catch-all path entry (\"$v\") - list the real paths."
+        FAIL=1
+    fi
+}
+
+for d in $PKG_DIRS; do
+    if [ -f "$d/REUSE.toml" ]; then
+        check_reuse_catchall "$d/REUSE.toml"
+    fi
+done
+if [ -f "$ROOT/REUSE.toml" ]; then
+    check_reuse_catchall "$ROOT/REUSE.toml"
+fi
+
+if command -v pkgctl >/dev/null 2>&1; then
+    for d in $PKG_DIRS; do
+        rm -rf "$TMP/aur"
+        mkdir -p "$TMP/aur" || exit 1
+        if ! git ls-files -co --exclude-standard -- "$d" \
+                | tar -cf - -T - \
+                | tar -xf - -C "$TMP/aur"; then
+            err "REFUSED: could not build the isolated AUR copy of $d."
+            FAIL=1
+            rm -rf "$TMP/aur"
+            continue
+        fi
+        if [ ! -d "$TMP/aur/$d" ]; then
+            err "REFUSED: the isolated AUR copy of $d is empty."
+            FAIL=1
+            rm -rf "$TMP/aur"
+            continue
+        fi
+        lic_out=$(pkgctl license check "$TMP/aur/$d" 2>&1)
+        lic_rc=$?
+        if [ "$lic_rc" -ne 0 ]; then
+            err "REFUSED: $d is not license-compliant as a standalone AUR repo:"
+            printf '%s\n' "$lic_out" | sed 's/^/    /' >&2
+            FAIL=1
+        fi
+        rm -rf "$TMP/aur"
+    done
+else
+    warn "pkgctl not installed - license gate skipped."
+fi
+
+# ==========================================================================
+# 5-7. PER-PACKAGE GATES
 # ==========================================================================
 for d in $PKG_DIRS; do
     # Which staged files belong to this package and are build-relevant?
@@ -288,10 +394,11 @@ for d in $PKG_DIRS; do
     while IFS= read -r f; do
         fd=$(package_dir_of "$f") || fd=""
         [ "$fd" = "$d" ] || continue
-        case "$(basename -- "$f")" in
-            *.md|REUSE.toml|LICENSE|.SRCINFO|.gitignore) ;;
-            *) RELEVANT=1 ;;
-        esac
+        if is_exempt_file "$f" "$d"; then
+            :
+        else
+            RELEVANT=1
+        fi
     done < "$TMP/staged"
     [ "$RELEVANT" -eq 1 ] || continue
 
@@ -304,7 +411,7 @@ for d in $PKG_DIRS; do
         continue
     fi
 
-    # --- 4. VERSION-BUMP DISCIPLINE ----------------------------------------
+    # --- 5. VERSION-BUMP DISCIPLINE ----------------------------------------
     # Only a BUILD-RELEVANT change must move pkgver or pkgrel. New package
     # dirs (no HEAD PKGBUILD) are exempt. A PKGBUILD edit touching only
     # comments/blank lines (maintainer metadata, comment typos) is not
@@ -317,13 +424,13 @@ for d in $PKG_DIRS; do
         while IFS= read -r f; do
             fd=$(package_dir_of "$f") || fd=""
             [ "$fd" = "$d" ] || continue
-            case "$(basename -- "$f")" in
-                *.md|REUSE.toml|LICENSE|.SRCINFO|.gitignore) ;;
-                PKGBUILD)
-                    if ! comment_only_diff "$f"; then BUILD_RELEVANT=1; fi
-                    ;;
-                *) BUILD_RELEVANT=1 ;;
-            esac
+            if is_exempt_file "$f" "$d"; then
+                :
+            elif [ "$(basename -- "$f")" = PKGBUILD ]; then
+                if ! comment_only_diff "$f"; then BUILD_RELEVANT=1; fi
+            else
+                BUILD_RELEVANT=1
+            fi
         done < "$TMP/staged"
 
         if [ "$BUILD_RELEVANT" -eq 0 ]; then
@@ -341,7 +448,7 @@ for d in $PKG_DIRS; do
         fi
     fi
 
-    # --- 5. CHECKSUM POLICY ----------------------------------------------
+    # --- 6. CHECKSUM POLICY ----------------------------------------------
     analyze_pkgbuild "$TMP/current" "$d" "${SRCDEST:-}" > "$TMP/analysis"
 
     NEED_FETCH=0
@@ -438,7 +545,7 @@ for d in $PKG_DIRS; do
         fi
     fi
 
-    # --- 6. NAMCAP --------------------------------------------------------
+    # --- 7. NAMCAP --------------------------------------------------------
     # Anchor on namcap's own prefix so a path/message containing E:/W: cannot
     # trip (or mask) the gate. Runs on the worktree PKGBUILD (see note above).
     if command -v namcap >/dev/null 2>&1; then
