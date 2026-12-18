@@ -9,3 +9,7 @@ pkg/
 */recoil-engine/
 */recoil-engine-rc/
 bar-lobby-git/bar-lobby/
+
+# Local agent context (ICM) - never published to GitHub or the AUR
+AGENTS.md
+CONTEXT.md
