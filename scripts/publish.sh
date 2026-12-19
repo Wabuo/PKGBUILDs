@@ -29,12 +29,14 @@ set -u
 # Shell-output coloring (archwayOS docs/shell-output-coloring.md): blue = step
 # header, red = errors. printf only; \033 instead of \e for POSIX sh.
 C_BLUE='\033[1;34m'
+C_GREEN='\033[1;32m'
 C_RED='\033[1;31m'
 C_RESET='\033[0m'
 
 aur_base=${AUR_BASE:-ssh://aur@aur.archlinux.org}
 aur_pkgs="bar-lobby-git betterleaks dropshade dropshade-bin recoil-engine recoil-engine-rc"
 status=0
+failed=""
 
 if [ "$#" -gt 0 ]; then
     aur_pkgs="$*"
@@ -47,7 +49,7 @@ for pkg in $aur_pkgs; do
     printf '\n%b==>%b %s\n' "$C_BLUE" "$C_RESET" "$pkg"
     if [ ! -d "$pkg" ] || [ ! -f "$pkg/PKGBUILD" ]; then
         printf '%bERROR%b: no package directory %s found.\n' "$C_RED" "$C_RESET" "$pkg" >&2
-        status=1
+        status=1; failed="$failed $pkg"
         continue
     fi
     url="$aur_base/$pkg.git"
@@ -56,7 +58,7 @@ for pkg in $aur_pkgs; do
     split=$(git subtree split --prefix="$pkg" main)
     if [ -z "$split" ]; then
         echo "ERROR: subtree split for '$pkg' failed." >&2
-        status=1
+        status=1; failed="$failed $pkg"
         continue
     fi
     echo "$split"
@@ -67,20 +69,20 @@ for pkg in $aur_pkgs; do
             echo "ok"
         else
             echo "ERROR: forced push of '$pkg' failed." >&2
-            status=1
+            status=1; failed="$failed $pkg"
         fi
         continue
     fi
 
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/aur-publish.$pkg.XXXXXX") || {
         echo "ERROR: could not create a temp dir." >&2
-        status=1
+        status=1; failed="$failed $pkg"
         continue
     }
     if ! git clone -q --no-checkout --shared "$repo_root" "$tmp"; then
         echo "ERROR: could not prepare the reconciliation repo in $tmp." >&2
         rm -rf "$tmp"
-        status=1
+        status=1; failed="$failed $pkg"
         continue
     fi
 
@@ -91,7 +93,7 @@ for pkg in $aur_pkgs; do
             echo "ok"
         else
             echo "ERROR: pushing '$pkg' failed." >&2
-            status=1
+            status=1; failed="$failed $pkg"
         fi
         rm -rf "$tmp"
         continue
@@ -112,7 +114,7 @@ for pkg in $aur_pkgs; do
         else
             echo "ERROR: reconciling '$pkg' with the AUR history failed." >&2
             ok=0
-            status=1
+            status=1; failed="$failed $pkg"
         fi
     fi
 
@@ -121,10 +123,16 @@ for pkg in $aur_pkgs; do
             echo "ok"
         else
             echo "ERROR: pushing '$pkg' failed." >&2
-            status=1
+            status=1; failed="$failed $pkg"
         fi
     fi
     rm -rf "$tmp"
 done
+
+if [ "$status" -eq 0 ]; then
+    printf '%b[✓]%b all packages pushed.\n' "$C_GREEN" "$C_RESET"
+else
+    printf '%b[✗]%b failed:%s\n' "$C_RED" "$C_RESET" "$failed"
+fi
 
 exit $status
