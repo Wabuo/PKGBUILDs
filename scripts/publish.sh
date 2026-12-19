@@ -46,7 +46,7 @@ repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd) || exit 1
 cd "$repo_root" || exit 1
 
 for pkg in $aur_pkgs; do
-    printf '\n%b==>%b %s\n' "$C_BLUE" "$C_RESET" "$pkg"
+    printf '\n%b==> %s%b\n' "$C_BLUE" "$pkg" "$C_RESET"
     if [ ! -d "$pkg" ] || [ ! -f "$pkg/PKGBUILD" ]; then
         printf '%bERROR%b: no package directory %s found.\n' "$C_RED" "$C_RESET" "$pkg" >&2
         status=1; failed="$failed $pkg"
