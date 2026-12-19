@@ -70,7 +70,7 @@ for pkg in $aur_pkgs; do
         status=1
         continue
     }
-    if ! git clone -q --no-checkout --local "$repo_root" "$tmp"; then
+    if ! git clone -q --no-checkout --shared "$repo_root" "$tmp"; then
         echo "ERROR: could not prepare the reconciliation repo in $tmp." >&2
         rm -rf "$tmp"
         status=1
