@@ -130,9 +130,9 @@ for pkg in $aur_pkgs; do
 done
 
 if [ "$status" -eq 0 ]; then
-    printf '%b[✓]%b all packages pushed.\n' "$C_GREEN" "$C_RESET"
+    printf '%b[✓] all packages pushed.%b\n' "$C_GREEN" "$C_RESET"
 else
-    printf '%b[✗]%b failed:%s\n' "$C_RED" "$C_RESET" "$failed"
+    printf '%b[✗] failed:%s%b\n' "$C_RED" "$failed" "$C_RESET"
 fi
 
 exit $status
