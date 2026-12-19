@@ -58,10 +58,12 @@ for leaked secrets. After cloning, enable them once:
 
 ##### Publishing to the AUR
 
-`scripts/publish.sh` subtree-pushes each package directory to its AUR repo.
-The very first run after migrating from standalone AUR clones needs a one-time
-history resync:
+`scripts/publish.sh` subtree-splits each package directory and pushes it to
+its AUR repo. The AUR server rejects non-fast-forward pushes, so the script
+never rewrites AUR history: when the AUR repo has diverged it extends the AUR
+tip with one commit whose tree is exactly the monorepo's (in a throwaway repo,
+`main` is never touched).
 
-    AUR_OVERWRITE=1 ./publish.sh
-
-Afterwards, `./publish.sh` must remain the only writer of the AUR repos.
+`AUR_OVERWRITE=1` is only a plain force-push escape hatch for remotes that
+accept it - the AUR does not. Afterwards, `./scripts/publish.sh` must remain
+the only writer of the AUR repos.
