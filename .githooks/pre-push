@@ -5,8 +5,9 @@
 #   2. Per-ref .SRCINFO freshness: every package touched by the pushed refs
 #      must have an up-to-date .SRCINFO (existing behavior).
 #
-# A clearly marked extension point for an optional cached-source verify sits
-# between the two. Contract: .githooks/CONTEXT.md.
+# Upstream source/signature verification is NOT here: it lives in
+# scripts/update-dropshade.sh and dropshade-bin's prepare().
+# Contract: .githooks/CONTEXT.md.
 
 set -u
 
@@ -39,13 +40,7 @@ else
     echo "pre-push: WARNING: betterleaks not installed - full-history leak gate skipped." >&2
 fi
 
-# --- 2. EXTENSION POINT: optional cached-source verify -------------------
-# Owned by another agent (dropshade source/signature verification). If such a
-# check is added, run it HERE - after the leak gate, before the .SRCINFO loop -
-# and OR its result into $status. Keep it offline: verify cached files, never
-# download. See scripts/update-dropshade.sh for the fetching side.
-
-# --- 3. PER-REF .SRCINFO CHECK (existing behavior) -----------------------
+# --- 2. PER-REF .SRCINFO CHECK -------------------------------------------
 zero=0000000000000000000000000000000000000000
 
 # shellcheck disable=SC2034 # ref names are part of git's pre-push stdin protocol
