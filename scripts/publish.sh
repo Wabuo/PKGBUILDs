@@ -26,6 +26,12 @@
 
 set -u
 
+# Shell-output coloring (archwayOS docs/shell-output-coloring.md): blue = step
+# header, red = errors. printf only; \033 instead of \e for POSIX sh.
+C_BLUE='\033[1;34m'
+C_RED='\033[1;31m'
+C_RESET='\033[0m'
+
 aur_base=${AUR_BASE:-ssh://aur@aur.archlinux.org}
 aur_pkgs="bar-lobby-git betterleaks dropshade dropshade-bin recoil-engine recoil-engine-rc"
 status=0
@@ -38,8 +44,9 @@ repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd) || exit 1
 cd "$repo_root" || exit 1
 
 for pkg in $aur_pkgs; do
+    printf '\n%b==>%b %s\n' "$C_BLUE" "$C_RESET" "$pkg"
     if [ ! -d "$pkg" ] || [ ! -f "$pkg/PKGBUILD" ]; then
-        echo "ERROR: no package directory '$pkg' found." >&2
+        printf '%bERROR%b: no package directory %s found.\n' "$C_RED" "$C_RESET" "$pkg" >&2
         status=1
         continue
     fi
