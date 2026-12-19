@@ -4,12 +4,13 @@
 # Runs on the STAGED change only (git diff --cached). Gates, in order:
 #   1. leak      betterleaks over the staged diff (fail-closed on a 0-rule config)
 #   2. context   every changed package dir needs a CONTEXT.md (no-op without AGENTS.md)
-#   3. srcinfo   .SRCINFO must already match the PKGBUILD (check-srcinfo) - a stale
+#   3. gitignore every changed package dir needs a whitelist .gitignore (AUR repo)
+#   4. srcinfo   .SRCINFO must already match the PKGBUILD (check-srcinfo) - a stale
 #                or missing manifest is REFUSED here, before any checksum repair
-#   4. license   each changed package must pass `pkgctl license check` standalone
-#   5. version   a PKGBUILD/payload change must move pkgver or pkgrel
-#   6. checksums no SKIP for non-VCS sources; updpkgsums re-stages real sum changes
-#   7. namcap    errors (E:) fail, warnings (W:) print
+#   5. license   each changed package must pass `pkgctl license check` standalone
+#   6. version   a PKGBUILD/payload change must move pkgver or pkgrel
+#   7. checksums no SKIP for non-VCS sources; updpkgsums re-stages real sum changes
+#   8. namcap    errors (E:) fail, warnings (W:) print
 #
 # Design notes, invariants and traps: .githooks/CONTEXT.md.
 
@@ -136,7 +137,22 @@ if [ -f "$ROOT/AGENTS.md" ]; then
 fi
 
 # ==========================================================================
-# 3. .SRCINFO FRESHNESS - must run BEFORE any checksum repair
+# 3. PER-PACKAGE .gitignore GATE
+# ==========================================================================
+# Each package dir is its own AUR repo, and its whitelist .gitignore is what
+# keeps local agent docs and build residue out of the published repo (and out
+# of the isolated license-check copy). No official Arch tool checks this, so
+# we enforce it here.
+for d in $PKG_DIRS; do
+    if [ ! -f "$d/.gitignore" ]; then
+        err "REFUSED: $d has a PKGBUILD but no .gitignore - it is an AUR repo and needs a whitelist .gitignore."
+        err "         Start from another package's .gitignore (ignore everything, whitelist shipped files)."
+        FAIL=1
+    fi
+done
+
+# ==========================================================================
+# 4. .SRCINFO FRESHNESS - must run BEFORE any checksum repair
 # ==========================================================================
 # Stale/missing .SRCINFO is REFUSED, never silently auto-repaired. The
 # checksum gate below may repair checksum-only drift (documented), but this
@@ -223,10 +239,10 @@ analyze_pkgbuild() { # <pkgbuild> <pkgdir> <srcdest>
             esac
             return 1
         }
-        fetch() { # dedupe by name
+        fetch() { # <kind> <name> <detail> - dedupe by name
             case "$fetch_seen" in
-                *"|$1|"*) ;;
-                *) fetch_seen="$fetch_seen|$1|"; printf "FETCH\t%s\t%s\n" "$1" "$2" ;;
+                *"|$2|"*) ;;
+                *) fetch_seen="$fetch_seen|$2|"; printf "%s\t%s\t%s\n" "$1" "$2" "$3" ;;
             esac
         }
 
@@ -238,7 +254,7 @@ analyze_pkgbuild() { # <pkgbuild> <pkgdir> <srcdest>
                 nsrc=$((nsrc + 1))
                 url=${s#*::}
                 if is_vcs "$s"; then
-                    fetch "$url" "VCS source - makepkg -g would clone/fetch it"
+                    fetch VCS "$url" ""
                     continue
                 fi
                 case "$url" in
@@ -258,7 +274,7 @@ analyze_pkgbuild() { # <pkgbuild> <pkgdir> <srcdest>
                         fi
                         [ -e "$pkgdir/$fname" ] && continue
                         [ -n "$srcdest" ] && [ -e "$srcdest/$fname" ] && continue
-                        fetch "$fname" "$url"
+                        fetch FETCH "$fname" "$url"
                         ;;
                     *)
                         [ -e "$pkgdir/$url" ] && continue
@@ -293,7 +309,7 @@ analyze_pkgbuild() { # <pkgbuild> <pkgdir> <srcdest>
 }
 
 # ==========================================================================
-# 4. LICENSE GATE - every package must be compliant STANDALONE
+# 5. LICENSE GATE - every package must be compliant STANDALONE
 # ==========================================================================
 # Each package dir is subtree-split into its own AUR repo, so it cannot rely
 # on root-level licensing files. The official check is devtools' wrapper
@@ -385,7 +401,7 @@ else
 fi
 
 # ==========================================================================
-# 5-7. PER-PACKAGE GATES
+# 6-8. PER-PACKAGE GATES
 # ==========================================================================
 for d in $PKG_DIRS; do
     # Which staged files belong to this package and are build-relevant?
@@ -411,7 +427,7 @@ for d in $PKG_DIRS; do
         continue
     fi
 
-    # --- 5. VERSION-BUMP DISCIPLINE ----------------------------------------
+    # --- 6. VERSION-BUMP DISCIPLINE ----------------------------------------
     # Only a BUILD-RELEVANT change must move pkgver or pkgrel. New package
     # dirs (no HEAD PKGBUILD) are exempt. A PKGBUILD edit touching only
     # comments/blank lines (maintainer metadata, comment typos) is not
@@ -448,10 +464,11 @@ for d in $PKG_DIRS; do
         fi
     fi
 
-    # --- 6. CHECKSUM POLICY ----------------------------------------------
+    # --- 7. CHECKSUM POLICY ----------------------------------------------
     analyze_pkgbuild "$TMP/current" "$d" "${SRCDEST:-}" > "$TMP/analysis"
 
     NEED_FETCH=0
+    NEED_FETCH_NONVCS=0
     MISSING=0
     NOSRC=0
     SOURCE_BAD=0
@@ -463,8 +480,13 @@ for d in $PKG_DIRS; do
                 err "         SKIP is only allowed for VCS sources (git+/svn+/hg+/bzr+/fossil+)."
                 FAIL=1
                 ;;
+            VCS)
+                NEED_FETCH=1
+                warn "$d: VCS source - SKIP kept, nothing to refresh"
+                ;;
             FETCH)
                 NEED_FETCH=1
+                NEED_FETCH_NONVCS=1
                 warn "$d: source not cached: $a"
                 ;;
             MISSING)
@@ -493,8 +515,9 @@ for d in $PKG_DIRS; do
 
     # updpkgsums must never download inside the hook. It would fetch every
     # non-local source (VCS included - makepkg -g clones/fetches VCS repos).
-    # Only run it when every source is local or already cached.
-    if [ "$NEED_FETCH" -eq 1 ]; then
+    # Only run it when every source is local or already cached. VCS sources
+    # stay SKIP, so only non-VCS uncached sources get a fetch hint.
+    if [ "$NEED_FETCH_NONVCS" -eq 1 ]; then
         case "$d" in
             dropshade*) note "    Run scripts/update-dropshade.sh to fetch and verify the dropshade sources." ;;
             *) note "    Fetch the sources manually (or populate SRCDEST), then re-run updpkgsums." ;;
@@ -545,7 +568,7 @@ for d in $PKG_DIRS; do
         fi
     fi
 
-    # --- 7. NAMCAP --------------------------------------------------------
+    # --- 8. NAMCAP --------------------------------------------------------
     # Anchor on namcap's own prefix so a path/message containing E:/W: cannot
     # trip (or mask) the gate. Runs on the worktree PKGBUILD (see note above).
     if command -v namcap >/dev/null 2>&1; then
