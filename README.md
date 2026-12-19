@@ -68,6 +68,4 @@ extends the AUR tip with one commit whose tree is exactly the monorepo's
 standalone AUR clones needed no force for the same reason - the monorepo was
 seeded with the AUR histories, so the split fast-forwarded.
 
-`AUR_OVERWRITE=1` only adds a plain `git push --force`, for remotes that
-accept it; the AUR does not, so it is not a resync tool. Afterwards,
-`./scripts/publish.sh` must remain the only writer of the AUR repos.
+Afterwards, `./scripts/publish.sh` must remain the only writer of the AUR repos.

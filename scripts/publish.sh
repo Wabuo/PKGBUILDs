@@ -16,9 +16,6 @@
 #      the monorepo's main is never rewritten or merged into.
 #   3. the throwaway repo is deleted again.
 #
-# AUR_OVERWRITE=1 keeps the old escape hatch: plain force-push. Only useful for
-# remotes that accept it - the AUR does not (it denies non-fast-forward).
-#
 # After the first run, this script must be the ONLY thing that pushes to
 # these AUR repos, otherwise pushes become non-fast-forward.
 #
@@ -62,17 +59,6 @@ for pkg in $aur_pkgs; do
         continue
     fi
     echo "$split"
-
-    if [ "${AUR_OVERWRITE:-0}" = "1" ]; then
-        printf 'pushing (forced) ... '
-        if git push --force "$url" "$split:refs/heads/master"; then
-            echo "ok"
-        else
-            echo "ERROR: forced push of '$pkg' failed." >&2
-            status=1; failed="$failed $pkg"
-        fi
-        continue
-    fi
 
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/aur-publish.$pkg.XXXXXX") || {
         echo "ERROR: could not create a temp dir." >&2
