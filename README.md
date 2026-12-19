@@ -51,8 +51,10 @@ This repository is the source of truth; the AUR repos are published from it.
 
 This repository ships its git hooks. They keep `.SRCINFO` files in sync with
 the PKGBUILDs, require a `pkgver`/`pkgrel` bump for build-relevant changes and
-real checksums for non-VCS sources, run `namcap`, and scan commits and pushes
-for leaked secrets. After cloning, enable them once:
+real checksums for non-VCS sources, run `namcap`, check each package's
+licensing with `pkgctl license check`, and scan commits and pushes for leaked
+secrets with [betterleaks](https://github.com/betterleaks/betterleaks). After
+cloning, enable them once:
 
     git config core.hooksPath .githooks
 
@@ -60,10 +62,12 @@ for leaked secrets. After cloning, enable them once:
 
 `scripts/publish.sh` subtree-splits each package directory and pushes it to
 its AUR repo. The AUR server rejects non-fast-forward pushes, so the script
-never rewrites AUR history: when the AUR repo has diverged it extends the AUR
-tip with one commit whose tree is exactly the monorepo's (in a throwaway repo,
-`main` is never touched).
+never rewrites AUR history: it fast-forwards when possible and otherwise
+extends the AUR tip with one commit whose tree is exactly the monorepo's
+(in a throwaway repo, `main` is never touched). The migration from the old
+standalone AUR clones needed no force for the same reason - the monorepo was
+seeded with the AUR histories, so the split fast-forwarded.
 
-`AUR_OVERWRITE=1` is only a plain force-push escape hatch for remotes that
-accept it - the AUR does not. Afterwards, `./scripts/publish.sh` must remain
-the only writer of the AUR repos.
+`AUR_OVERWRITE=1` only adds a plain `git push --force`, for remotes that
+accept it; the AUR does not, so it is not a resync tool. Afterwards,
+`./scripts/publish.sh` must remain the only writer of the AUR repos.
