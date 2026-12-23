@@ -239,6 +239,14 @@ analyze_pkgbuild() { # <pkgbuild> <pkgdir> <srcdest>
             esac
             return 1
         }
+        # makepkg never checksums PGP signatures - it writes SKIP for .sig/.sign/.asc
+        # (see libmakepkg/integrity/generate_checksum.sh). The PGP gate verifies them.
+        is_signature() {
+            case "${1%%::*}" in
+                *.sig|*.sign|*.asc) return 0 ;;
+            esac
+            return 1
+        }
         fetch() { # <kind> <name> <detail> - dedupe by name
             case "$fetch_seen" in
                 *"|$2|"*) ;;
@@ -294,7 +302,7 @@ analyze_pkgbuild() { # <pkgbuild> <pkgdir> <srcdest>
             i=0
             for c in "${sums[@]}"; do
                 s=${srcs[$i]:-}
-                if [ "$c" = SKIP ] && [ -n "$s" ] && ! is_vcs "$s"; then
+                if [ "$c" = SKIP ] && [ -n "$s" ] && ! is_vcs "$s" && ! is_signature "$s"; then
                     printf "SKIP\t%s\t%s\t%s\n" "$algo" "$i" "$s"
                 fi
                 i=$((i + 1))
@@ -477,7 +485,7 @@ for d in $PKG_DIRS; do
         case "$kind" in
             SKIP)
                 err "REFUSED: $d source[$b] ($c) carries a SKIP checksum ($a)."
-                err "         SKIP is only allowed for VCS sources (git+/svn+/hg+/bzr+/fossil+)."
+                err "         SKIP is only allowed for VCS sources (git+/svn+/hg+/bzr+/fossil+) and PGP signatures (.sig/.sign/.asc)."
                 FAIL=1
                 ;;
             VCS)
