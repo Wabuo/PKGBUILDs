@@ -4,9 +4,9 @@
 # Usage: ./scripts/update-dropshade.sh
 #
 # Queries GitHub for the latest release, bumps pkgver/pkgrel, refreshes checksums,
-# verifies the upstream minisigned SHA256SUMS for dropshade-bin, and regenerates
-# .SRCINFO files. On failure it restores the previous PKGBUILDs/.SRCINFO files.
-# Never commits.
+# verifies the upstream PGP signatures and checksums via `makepkg --verifysource`
+# (validpgpkeys in both PKGBUILDs), and regenerates .SRCINFO files. On failure it
+# restores the previous PKGBUILDs/.SRCINFO files. Never commits.
 
 set -eu
 
@@ -25,10 +25,8 @@ need_cmd() {
 need_cmd curl
 need_cmd jq
 need_cmd sed
-need_cmd sha256sum
 need_cmd makepkg
 need_cmd updpkgsums
-need_cmd minisign
 need_cmd vercmp
 
 current_ver=$(sed -n 's/^pkgver=//p' dropshade-bin/PKGBUILD | head -n1 | sed 's/[[:space:]].*//')
@@ -92,52 +90,27 @@ for pkg in dropshade-bin dropshade; do
     sed -i "s/^pkgrel=.*/pkgrel=1/" "$pkg/PKGBUILD"
 done
 
-# makepkg reuses existing source files by name; SHA256SUMS/SHA256SUMS.minisig are
-# versionless, so stale signed sums would be reused. Remove them before refresh.
-rm -f dropshade-bin/SHA256SUMS dropshade-bin/SHA256SUMS.minisig
-if [ -n "${SRCDEST:-}" ]; then
-    rm -f "$SRCDEST/SHA256SUMS" "$SRCDEST/SHA256SUMS.minisig"
-fi
+# Refresh checksums (downloads the release sources) and then let makepkg check
+# the PGP signatures and checksums natively against validpgpkeys.
+verify_pkg() {
+    pkg=$1
+    rc=0
+    out=$( cd "$pkg" && makepkg --verifysource 2>&1 ) || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        echo "$pkg: source signatures and checksums verified"
+    else
+        printf '%s\n' "$out" | tail -n 20
+        echo "ERROR: $pkg source verification failed." >&2
+        echo "       If the signing key is missing, import it:" >&2
+        echo "       gpg --keyserver keyserver.ubuntu.com --recv-keys D8EEAF75CF91C1CE7DCD8375D437AC798AE737C2" >&2
+        exit 1
+    fi
+}
 
-# Refresh dropshade-bin checksums (downloads sources, including both arch tarballs).
 ( cd dropshade-bin && updpkgsums )
-
-# Verify upstream minisigned SHA256SUMS for the new version.
-sums_file="dropshade-bin/SHA256SUMS"
-sig_file="dropshade-bin/SHA256SUMS.minisig"
-if [ ! -f "$sums_file" ] && [ -n "${SRCDEST:-}" ] && [ -f "$SRCDEST/SHA256SUMS" ]; then
-    sums_file="$SRCDEST/SHA256SUMS"
-fi
-if [ ! -f "$sig_file" ] && [ -n "${SRCDEST:-}" ] && [ -f "$SRCDEST/SHA256SUMS.minisig" ]; then
-    sig_file="$SRCDEST/SHA256SUMS.minisig"
-fi
-
-[ -f "$sums_file" ] || { echo "ERROR: SHA256SUMS not found after updpkgsums" >&2; exit 1; }
-[ -f "$sig_file" ] || { echo "ERROR: SHA256SUMS.minisig not found after updpkgsums" >&2; exit 1; }
-
-minisign -Vq -p dropshade-bin/minisign.pub -m "$sums_file" -x "$sig_file" || {
-    echo "ERROR: minisign signature verification failed for SHA256SUMS (key id D52A521E8C1A8DB0)" >&2
-    echo "       If upstream rotated its release key, refresh dropshade-bin/minisign.pub from" >&2
-    echo "       https://github.com/samuelba/dropshade/blob/main/packaging/minisign.pub and bump pkgrel." >&2
-    exit 1
-}
-
-pkg_name=$(sed -n 's/^_name=//p' dropshade-bin/PKGBUILD | head -n1)
-pkg_ver=$(sed -n 's/^pkgver=//p' dropshade-bin/PKGBUILD | head -n1 | sed 's/[[:space:]].*//')
-comment=$(sed -n 's/^trusted comment: //p' "$sig_file")
-expected="$pkg_name $pkg_ver"
-if [ "$comment" != "$expected" ]; then
-    echo "ERROR: signed SHA256SUMS is for \"$comment\", expected \"$expected\" (refusing replay)" >&2
-    exit 1
-fi
-
-sums_dir=$(dirname "$sums_file")
-( cd "$sums_dir" && sha256sum -c --ignore-missing "$(basename "$sums_file")" ) || {
-    echo "ERROR: sha256sum verification against signed SHA256SUMS failed" >&2
-    exit 1
-}
-
-# dropshade uses a VCS source (SKIP), so there is no checksum to refresh.
+verify_pkg dropshade-bin
+( cd dropshade && updpkgsums )
+verify_pkg dropshade
 
 # Regenerate .SRCINFO files.
 ( cd dropshade-bin && makepkg --printsrcinfo > .SRCINFO )

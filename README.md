@@ -40,9 +40,9 @@ This repository is the source of truth; the AUR repos are published from it.
 
   Unchanged packages are skipped automatically.
 - **Updating dropshade:** `./scripts/update-dropshade.sh` bumps `pkgver` from the
-  upstream release, refreshes the checksums, verifies the release's minisign
-  signature (needs `minisign`) and regenerates `.SRCINFO`. Review the diff, then
-  commit.
+  upstream release, refreshes the checksums, verifies the release's PGP
+  signatures with `makepkg --verifysource` (the upstream key must be in your
+  keyring) and regenerates `.SRCINFO`. Review the diff, then commit.
 - **Pull requests:** very welcome! Once merged into `main`, publishing works
   exactly as above.
 - All commits in this repository are SSH-signed.
