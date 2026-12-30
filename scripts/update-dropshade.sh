@@ -84,10 +84,12 @@ cp dropshade-bin/.SRCINFO "$tmpdir/dropshade-bin.SRCINFO"
 cp dropshade/PKGBUILD "$tmpdir/dropshade.PKGBUILD"
 cp dropshade/.SRCINFO "$tmpdir/dropshade.SRCINFO"
 
-# Bump versions and reset pkgrel.
+# Bump versions and reset pkgrel. Replace only the value, so trailing
+# annotations on these lines survive (updpkgsums still rewrites the checksum
+# block wholesale - keep comments outside the sha256sums arrays).
 for pkg in dropshade-bin dropshade; do
-    sed -i "s/^pkgver=.*/pkgver=$latest_ver # x-release-please-version/" "$pkg/PKGBUILD"
-    sed -i "s/^pkgrel=.*/pkgrel=1/" "$pkg/PKGBUILD"
+    sed -i -E "s/^(pkgver=)[^[:space:]#]+/\1$latest_ver/" "$pkg/PKGBUILD"
+    sed -i -E "s/^pkgrel=[^[:space:]#]+/pkgrel=1/" "$pkg/PKGBUILD"
 done
 
 # Refresh checksums (downloads the release sources) and then let makepkg check
